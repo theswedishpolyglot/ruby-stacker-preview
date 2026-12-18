@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Protected preview</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         font: 16px system-ui, sans-serif; background: #f3f3f3; color: #222; }
+  form { background: #fff; padding: 28px; border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,.12); width: 320px; }
+  h1 { font-size: 18px; margin: 0 0 14px; }
+  input, button { width: 100%; padding: 10px; font: inherit; border-radius: 6px; box-sizing: border-box; }
+  input { border: 1px solid #ccc; margin-bottom: 10px; }
+  button { border: 0; background: #222; color: #fff; cursor: pointer; }
+  #msg { color: #b00020; font-size: 14px; min-height: 20px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<form id="form">
+  <h1>Password</h1>
+  <input id="pw" type="password" autocomplete="current-password" autofocus>
+  <button type="submit">Open</button>
+  <div id="msg"></div>
+</form>
+<script id="payload" type="text/plain">ZnZPqMbmrsqqHdddR1NllL205W7WvnNLJ41oMqY6x4dcHP5akskdIiSV/soEn3NkCp/Esq4Wg2FUJiQD6Qhp28dATnXH2gi2X1DvZn5R6ZaLZjiUHKo61ZIeKqnucwkSpuyfTicanZA+b7wMKmTu9EBPQAW1M1Wnn4jgNcm7V7X/fm5GfBg7hTtCjOc8WX32aIVJ6YuCBRyoumdUYs0NKKAShEWitzWMsZGy/cpwZkPtUVwPfbz1iYnWHJaLE4SrJCwO7ulbAXQ8zHCbYOHvS9Vwp6cCqv8HgwIxqFhY+kRl0ZYvTNn0ke22P1wI4khqFOfGLYtoQEB12HWyNMEj6XBDQScfK9mjyPfNmf9u6HZ0+ChCb7ECfsW7jYMAiXXQn7XEYKipDx2gfekAqE5Cj74uuT/YezE0p7BbT4BWao+WMVE6YW9HYzXSPiCJ9Fv0EDiEIUKt9V4kZ91ydoHl6vYJcPbcZS5ZE56qZfCydnbOUNiN4k2wHrP6xGqsI9lYprPMO/UHDnJ+qrmcHJJU+kaB3Rb0V1KKNmhEA2afy57XLLj2KbVHh/SoI+AqoqUHHjKLLM2jdSvptQBV0zkqUT75JtWAm1M6OUmHXfSemp3TdNuoKbGYwt1BDezErYKH2fcCm0NUbb/YE23AXVRIl+yKx5ADcwKMLOETmCJe/E2pJCpgI6+mwAKxqgIuRb+agULMbMmzx4rz3KT8NLW2wQwEF5mpDGndYM4GHODXmtp5yRvqus6g71xav7pYrrPWdQ6o35o8tvfTT76CA7PCDz62RvRd9I2pnxzGKESm18ua5osKJcr0Zwkh/6J1JROCiQkit8rZoY18SGju6Ys1gIqgBdoyLHcY1nE=</script>
+<script>
+(() => {
+  const SALT = "Fsim4kwmTt2zktodJ4uJPw==", ITERATIONS = 600000, STORE = "rs-preview-pw";
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const msg = document.getElementById("msg");
+
+  async function keyFor(password) {
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "PBKDF2", salt: bytes(SALT), iterations: ITERATIONS, hash: "SHA-256" },
+      base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  }
+  const open = (key, buf) => crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+
+  async function unlock(password) {
+    const key = await keyFor(password);
+    const sealed = bytes(document.getElementById("payload").textContent.trim());
+    const page = JSON.parse(new TextDecoder().decode(await open(key, sealed)));  // throws on a wrong password
+    sessionStorage.setItem(STORE, password);
+    msg.textContent = "Loading media…";
+    const urls = {};
+    await Promise.all(Object.entries(page.media).map(async ([name, [file, mime]]) => {
+      try {
+        const res = await fetch(file);
+        if (!res.ok) return;
+        const plain = await open(key, new Uint8Array(await res.arrayBuffer()));
+        urls[name] = URL.createObjectURL(new Blob([plain], { type: mime || "application/octet-stream" }));
+      } catch (e) { /* missing or damaged file: the page shows it as missing */ }
+    }));
+    const inject = `<script>window.RS_MEDIA=${JSON.stringify(urls).replace(/</g, "\\u003c")};<\/script>`;
+    const html = page.html.replace(/<head>/i, "<head>" + inject);
+    document.open();
+    document.write(html);
+    document.close();
+  }
+
+  document.getElementById("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    msg.textContent = "Checking…";
+    try { await unlock(document.getElementById("pw").value); }
+    catch (err) { msg.textContent = "Wrong password."; }
+  });
+  const saved = sessionStorage.getItem(STORE);
+  if (saved) unlock(saved).catch(() => { sessionStorage.removeItem(STORE); msg.textContent = ""; });
+})();
+</script>
+</body>
+</html>
